@@ -23,6 +23,7 @@ import { initLaunchpad, padSnapshot } from './launchpad.js';
 import { initAuctions } from './auction.js';
 import { wantedView } from './wanted.js';
 import { mapFeuds } from './feud.js';
+import { applyFixes } from './fixes.js';
 import { initLife, mapLives, lifeView, lifeOf, HOMES } from './life.js';
 import { initKeeper, mapKeeper } from './keeper.js';
 import { execFile, spawn } from 'node:child_process';
@@ -36,6 +37,7 @@ const PORT = Number(process.env.PORT) || 8787;
 if (!load()) { initWorld(); save(); console.log('new city generated'); } else { migrate(); console.log(`city loaded: day ${state.day}, ${Object.keys(state.residents).length} residents, season ${state.season.n}`); }
 initAuctions(); // before seasonCheck, so a season closed on boot returns any held bids
 seasonCheck();
+applyFixes();
 initLife();
 initKeeper();
 tick();
