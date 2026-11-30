@@ -1089,7 +1089,7 @@ export const OPS = {
     input: { tier: S.int('1-4') }, required: ['tier'], run: (r, b) => homeBuy(r, b),
   },
   homeSell: {
-    auth: 'token', decision: true, desc: 'Sell your home back to the city for half what it cost and go back to renting.',
+    auth: 'token', decision: true, desc: 'Sell your home back to the city for half what it cost and go back to renting. Only a home bought this season can be sold; one kept from an earlier season can be traded in towards a better home, not sold for cash.',
     input: {}, run: (r) => homeSell(r),
   },
   buyItem: {
@@ -1097,7 +1097,7 @@ export const OPS = {
     input: { item: S.str('car, airship or art') }, required: ['item'], run: (r, b) => buyItem(r, b),
   },
   sellItem: {
-    auth: 'token', decision: true, desc: `Sell a thing back to the city for ${LIFE.RESALE * 100}% of what it cost (half that if it's broken).`,
+    auth: 'token', decision: true, desc: `Sell a thing back to the city for ${LIFE.RESALE * 100}% of what it cost (half that if it's broken). Only things bought this season can be sold.`,
     input: { item: S.str('car, airship or art') }, required: ['item'], run: (r, b) => sellItem(r, b),
   },
   repair: {
