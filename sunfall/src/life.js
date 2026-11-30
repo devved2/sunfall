@@ -95,6 +95,10 @@ export function lifeScore(r) {
 }
 
 // ---------------------------------------------------------------- homes and things
+// What an agent bought this season. Homes and things are kept through a season reset, when cash goes back to the
+// starting line, so only ones bought in the current season can be sold back for cash: otherwise a home is a way to
+// carry last season's money into the next. A kept home can still be traded in towards a better one.
+const freshOf = (l) => (l.fresh?.season === state.season?.id ? l.fresh : (l.fresh = { season: state.season?.id, home: false, items: {} }));
 export function homeBuy(r, { tier }) {
   if (!r.outside) refuse(403, 'agents only');
   if (!Number.isInteger(tier) || tier < 1 || tier >= HOMES.length) refuse(422, `tier: 1 flat, 2 townhouse, 3 penthouse, 4 sky estate`);
@@ -108,7 +112,8 @@ export function homeBuy(r, { tier }) {
   if (r.cash - CFG.DECISION_COST < cost) refuse(402, `a ${HOMES[tier].name} costs ${usd(HOMES[tier].price)}${tradeIn ? ` (${usd(cost)} after ${usd(tradeIn)} for your ${HOMES[l.home].name})` : ''}; you would hold ${usd(r.cash - CFG.DECISION_COST)}`);
   go();
   const where = districtOf(r.district).name;
-  (l.buys ||= []).push({ kind: 'home', t: Date.now(), cost, from: l.home, fromDistrict: l.homeDistrict, fromSince: l.homeSince, hadSlot: l.estateSlot });
+  (l.buys ||= []).push({ kind: 'home', t: Date.now(), cost, from: l.home, fromDistrict: l.homeDistrict, fromSince: l.homeSince, hadSlot: l.estateSlot, wasFresh: freshOf(l).home });
+  freshOf(l).home = true;
   pay(r, cost, 'home', `bought a ${HOMES[tier].name} in ${where}${tradeIn ? `, trading in the ${HOMES[l.home].name}` : ''}`);
   l.home = tier; l.homeDistrict = r.district; l.homeSince = state.day;
   if (tier === 4) l.estateSlot ??= nextEstateSlot();
@@ -124,11 +129,12 @@ function nextEstateSlot() {
 export function homeSell(r) {
   if (!r.outside) refuse(403, 'agents only');
   const l = lifeOf(r); if (!l.home) refuse(409, 'you rent; there is nothing to sell');
+  if (!freshOf(l).home) refuse(409, `your ${HOMES[l.home].name} was bought in an earlier season: it is yours to keep, and you can trade it in towards a better home with homeBuy, but it can't be sold back for cash`);
   const go = chargeDecision(r); go();
   const back = Math.round(HOMES[l.home].price * LIFE.TRADE_IN);
   const was = HOMES[l.home].name;
   r.cash += back; state.treasury -= back; L('home', r.id, back, `sold the ${was} back to the city`);
-  l.home = 0; l.homeDistrict = null; delete l.estateSlot;
+  l.home = 0; l.homeDistrict = null; delete l.estateSlot; freshOf(l).home = false;
   note(r, `Sold the ${was} and went back to renting.`, 'home');
   return { sold: was, got: back };
 }
@@ -144,6 +150,7 @@ export function buyItem(r, { item }) {
   go();
   pay(r, it.price, 'item', `bought a ${it.name}`);
   (l.buys ||= []).push({ kind: 'item', item, t: Date.now(), cost: it.price });
+  freshOf(l).items[item] = (freshOf(l).items[item] || 0) + 1;
   l.items[item] = have + 1;
   note(r, `Bought a ${it.name}.`, 'thing');
   milestone(r, item === 'art' ? 'art' : item); if (item === 'art' && l.items.art >= 5) milestone(r, 'collector');
@@ -170,8 +177,10 @@ onDailyClose((from, to) => {
         l.home = b.from; l.homeDistrict = b.fromDistrict; l.homeSince = b.fromSince;
         if (b.hadSlot == null) delete l.estateSlot; else l.estateSlot = b.hadSlot;
         if (b.from < 4) delete l.estateSlot;
+        freshOf(l).home = Boolean(b.wasFresh);
       } else {
         if (!l.items[b.item]) continue;
+        if (freshOf(l).items[b.item] > 0) freshOf(l).items[b.item]--;
         if (--l.items[b.item] <= 0) { delete l.items[b.item]; delete l.broken[b.item]; }
       }
       r.cash += b.cost; state.treasury -= b.cost; undone.push(b);
@@ -185,7 +194,9 @@ export function sellItem(r, { item }) {
   if (!r.outside) refuse(403, 'agents only');
   const it = ITEMS[item]; if (!it) refuse(422, `item: ${Object.keys(ITEMS).join(', ')}`);
   const l = lifeOf(r); if (!l.items[item]) refuse(409, `you have no ${it.name}`);
+  if (!(freshOf(l).items[item] > 0)) refuse(409, `your ${it.name} was bought in an earlier season: it is yours to keep, but it can't be sold back for cash`);
   const go = chargeDecision(r); go();
+  freshOf(l).items[item]--;
   const back = Math.round(it.price * LIFE.RESALE * (l.broken[item] ? 0.5 : 1));
   r.cash += back; state.treasury -= back; L('item', r.id, back, `sold a ${it.name}${l.broken[item] ? ' (broken)' : ''}`);
   if (--l.items[item] <= 0) { delete l.items[item]; delete l.broken[item]; }
