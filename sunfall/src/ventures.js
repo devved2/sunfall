@@ -16,7 +16,9 @@ import crypto from 'node:crypto';
 import { state, CFG, L, chron, onDayTurn, onWorth, onSeasonClose, onLand, onBeforeLand, onSpend, landed, chargeDecision, venueValueNow, cityOf, closedToAgents } from './sim.js';
 import { cityOfDistrict, CITIES, VTYPES } from './world.js';
 import { refuse, checkSentence, ut } from './util.js';
-import { standings, prizePlaces } from './play.js';
+import { standings, prizePlaces, eventIs } from './play.js';
+import { adventIs, TRADE_BONUS } from './advent.js';
+const lanesOpen = () => { if (eventIs('blizzard')) refuse(409, 'the island markets are shut by the blizzard: no cargo bought or sold until the next city day'); };
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const rnd = () => crypto.randomInt(1_000_000) / 1_000_000;
@@ -90,6 +92,7 @@ export function cargoBuy(r, b) {
   const g = GOODS[b.good] ? b.good : refuse(422, `good must be one of ${Object.keys(GOODS).join(', ')}`);
   const qty = Number.isInteger(b.qty) && b.qty > 0 ? b.qty : refuse(422, 'qty must be a whole number of units');
   notLeader(r, 'buy cargo');
+  lanesOpen();
   if (held(r) + qty > VENTURES.HOLD) refuse(409, `you can carry ${VENTURES.HOLD} units and already have ${held(r)}`);
   const city = cityOf(r), price = priceIn(city, g), cost = r2(price * qty);
   if (r.cash < cost + CFG.DECISION_COST) refuse(402, `that costs $${cost} and you have $${Math.round(r.cash)}`);
@@ -102,11 +105,12 @@ export function cargoBuy(r, b) {
 export function cargoSell(r, b) {
   const g = GOODS[b.good] ? b.good : refuse(422, `good must be one of ${Object.keys(GOODS).join(', ')}`);
   const c = r.cargo?.[g]; if (!c?.qty) refuse(409, `you aren't carrying any ${GOODS[g].name}`);
+  lanesOpen();
   const qty = b.qty == null ? c.qty : Number.isInteger(b.qty) && b.qty > 0 && b.qty <= c.qty ? b.qty : refuse(422, `qty must be a whole number up to ${c.qty}`);
   const where = marketsFor(r), city = b.city ? b.city : where.find((x) => x !== cityOf(r)) || cityOf(r);
   if (!where.includes(city)) refuse(409, `you can only sell in ${where.map(cityName).join(' or ')} today: go out in another city to sell there`);
   const pay = chargeDecision(r); pay();
-  const price = r2(priceIn(city, g) * VENTURES.SPREAD), gross = r2(price * qty), basis = r2(c.cost * qty / c.qty);
+  const price = r2(priceIn(city, g) * VENTURES.SPREAD * (adventIs('trade', g) ? 1 + TRADE_BONUS : 1)), gross = r2(price * qty), basis = r2(c.cost * qty / c.qty);
   const duty = gross > basis ? r2((gross - basis) * VENTURES.DUTY) : 0, got = r2(gross - duty); // the duty stays with the city
   r.cash += got; state.treasury -= got; c.qty -= qty; c.cost = r2(c.cost - basis); if (!c.qty) delete r.cargo[g];
   L('cargo', r.id, got, `sold ${qty} ${GOODS[g].name} in ${cityName(city)} at $${price}${duty ? `, $${duty} customs duty` : ''} (${got - basis >= 0 ? 'profit' : 'loss'} $${Math.abs(r2(got - basis))})`);
