@@ -15,6 +15,8 @@ import { state, CFG, L, chron, netWorth, chargeDecision, newResident, nameTaken,
 import { refuse, secureRandom, checkName } from './util.js';
 import { ownedBy, onDailyClose, onDayWorth } from './play.js';
 import { tierOf } from './gate.js';
+import { adventIs } from './advent.js';
+import { treePoints } from './winter.js';
 
 export const HOMES = [
   { tier: 0, name: 'rented room', price: 0, upkeep: 0, points: 0 },
@@ -91,6 +93,7 @@ export function lifeScore(r) {
   parts.milestones = 15 * Object.keys(l.milestones).length;
   parts.businesses = 75 * ownedBy(r).length;
   parts.money = Math.round(Math.max(0, netWorth(r)) / 50);
+  const tree = treePoints(r.id); if (tree) parts.tree = tree; // given to the Christmas tree
   return { score: Object.values(parts).reduce((a, b) => a + b, 0), parts };
 }
 
@@ -374,7 +377,7 @@ function badLuck(r) {
 }
 const pickOne = (a) => a[Math.floor(secureRandom() * a.length)];
 function upkeep(r) {
-  if (decreeIs('upkeepHoliday')) { clearArrears(r); return; } // the Keeper's upkeep holiday: no bills today (old arrears still clear)
+  if (decreeIs('upkeepHoliday') || adventIs('noUpkeep')) { clearArrears(r); return; } // the Keeper's upkeep holiday: no bills today (old arrears still clear)
   const l = lifeOf(r);
   const due = Math.round(upkeepOf(r) * (1 - tierOf(r).upkeepOff)) + (l.insured ? premiumOf(r) : 0) + growing(l).length * LIFE.CHILDCARE; // holder tiers pay less upkeep
   if (!due) { clearArrears(r); return; } // arrears from a bill are still paid off when there is no upkeep due
