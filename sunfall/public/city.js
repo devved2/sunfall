@@ -12,6 +12,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const txt = (v) => (v && typeof v === 'object' ? (v.quoted ?? '') : v);
 const money = (n) => '$' + Math.round(n).toLocaleString();
 const LITE = new URLSearchParams(location.search).has('lite') || matchMedia('(max-width: 700px)').matches;
+// Winter: 1 December to 6 January. Snow falls on every city but the Leonida Islands, where it stays summer.
+const WINTER = (() => { const d = new Date(), m = d.getUTCMonth(); return new URLSearchParams(location.search).has('winter') || m === 11 || (m === 0 && d.getUTCDate() <= 6); })();
 
 // ------------------------------------------------------------------ helpers
 function mulberry32(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -395,7 +397,7 @@ function build() {
   let n = 0;
   for (const [x, y, col] of slabs) { m4.compose(W(x, y, 0), q, new THREE.Vector3(30, 0.8, 30)); slabMesh.setMatrixAt(n, m4); slabMesh.setColorAt(n++, c3.set(col)); }
   for (const [x, y] of parks) {
-    m4.compose(W(x, y, 0), q, new THREE.Vector3(30, 0.8, 30)); slabMesh.setMatrixAt(n, m4); slabMesh.setColorAt(n++, c3.set('#355e34'));
+    m4.compose(W(x, y, 0), q, new THREE.Vector3(30, 0.8, 30)); slabMesh.setMatrixAt(n, m4); slabMesh.setColorAt(n++, c3.set(WINTER && !inLI(y) ? '#e3ebf1' : '#355e34'));
     for (let t = 0; t < 3; t++) trees.push([x - 10 + rnd() * 20, y - 10 + rnd() * 20, 0.75 + rnd() * 0.5]);
   }
   slabMesh.receiveShadow = true; scene.add(slabMesh);
@@ -410,10 +412,27 @@ function build() {
   const capMesh = new THREE.InstancedMesh(BOX, new THREE.MeshStandardMaterial({ roughness: 0.9 }), Math.max(capped.length, 1));
   capped.forEach(([x, y, w, d, h, col, base], i) => { m4.compose(W(x, y, 0.8 + base + h), q, new THREE.Vector3(w + 0.6, 0.9, d + 0.6)); capMesh.setMatrixAt(i, m4); capMesh.setColorAt(i, c3.set(col).multiplyScalar(0.62)); });
   capMesh.castShadow = true; scene.add(capMesh);
+  if (WINTER) try { // a layer of snow on every flat roof outside the islands, and a string of coloured lights along the front
+    const snowy = capped.filter((b) => !inLI(b[1]));
+    const sn = new THREE.InstancedMesh(BOX, new THREE.MeshStandardMaterial({ color: 0xf3f7fc, roughness: 1 }), Math.max(snowy.length, 1));
+    snowy.forEach(([x, y, w, d, h, , base], i) => { m4.compose(W(x, y, 0.8 + base + h + 0.9), q, new THREE.Vector3(w + 0.9, 0.7, d + 0.9)); sn.setMatrixAt(i, m4); });
+    sn.count = snowy.length; sn.receiveShadow = true; scene.add(sn);
+    const lit = snowy.filter((b, i) => !b[6] && b[4] < 60 && (!LITE || i % 3 === 0)), HUES = [[1, 0.25, 0.2], [0.3, 1, 0.4], [1, 0.8, 0.3], [0.35, 0.6, 1]];
+    const lp = new Float32Array(lit.length * 4 * 3), lc = new Float32Array(lit.length * 4 * 3);
+    lit.forEach(([x, y, w, d, h], i) => { for (let k = 0; k < 4; k++) { const p = W(x - w / 2 + w * (k + 0.5) / 4, y + d / 2 + 0.4, 0.8 + h + 0.3); lp.set([p.x, p.y, p.z], (i * 4 + k) * 3); lc.set(HUES[(i + k) % 4].map((c) => c * 1.6), (i * 4 + k) * 3); } });
+    const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(lp, 3)); lg.setAttribute('color', new THREE.BufferAttribute(lc, 3));
+    winterFx.lights = new THREE.Points(lg, new THREE.PointsMaterial({ map: GLOW, size: 4.5, vertexColors: true, transparent: true, opacity: 0.2, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+    scene.add(winterFx.lights);
+  } catch (e) { console.warn('winter roofs', e); }
   // hip roofs on the hillside villas
   const roofMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(0.7071, 1, 4, 1).rotateY(Math.PI / 4).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ roughness: 0.8, flatShading: true }), Math.max(roofs.length, 1));
   roofs.forEach(([x, y, w, d, top, col, rh], i) => { m4.compose(W(x, y, top), q, new THREE.Vector3(w * 1.12, rh, d * 1.12)); roofMesh.setMatrixAt(i, m4); roofMesh.setColorAt(i, c3.set(col)); });
   roofMesh.castShadow = true; scene.add(roofMesh);
+  if (WINTER && roofs.length) try { // snow on the upper half of the pitched roofs
+    const rs = new THREE.InstancedMesh(roofMesh.geometry, new THREE.MeshStandardMaterial({ color: 0xf3f7fc, roughness: 1, flatShading: true }), roofs.length);
+    roofs.forEach(([x, y, w, d, top, , rh], i) => { m4.compose(W(x, y, top + rh * 0.42), q, new THREE.Vector3(w * 1.12 * 0.62, rh * 0.62, d * 1.12 * 0.62)); rs.setMatrixAt(i, m4); });
+    scene.add(rs);
+  } catch (e) { console.warn('winter roofs', e); }
   // rooftop clutter: AC units, water tanks, antennas with blinking lights
   const acMesh = new THREE.InstancedMesh(BOX, new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.6, metalness: 0.3 }), Math.max(acs.length, 1));
   acs.forEach(([x, y, top, sz], i) => { m4.compose(W(x, y, top), q, new THREE.Vector3(sz, sz * 0.7, sz * 0.8)); acMesh.setMatrixAt(i, m4); });
@@ -595,6 +614,7 @@ function build() {
   buildCars(rnd);
   buildBoats(rnd);
   buildSteam();
+  try { buildWinter(); } catch (e) { console.warn('winter', e); winterFx.snow = null; }
   built = true;
   $('#loading').classList.add('gone');
 }
@@ -2021,7 +2041,7 @@ function buildLandmarks(rnd, parkCells, trees, palms, benches) {
   const slab = (x, y, w, h, d, col, y0 = 0) => { const m = new THREE.Mesh(BOX, new THREE.MeshStandardMaterial({ color: col, roughness: 0.9 })); m.scale.set(w, h, d); m.position.copy(W(x, y, y0)); m.receiveShadow = true; scene.add(m); return m; };
   // Central Park: one green across its blocks, gravel paths, a pond, dense trees, benches
   for (const [x, y] of parkCells) {
-    slab(x, y, 30, 0.9, 30, '#3f6f3a');
+    slab(x, y, 30, 0.9, 30, WINTER ? '#e6edf3' : '#3f6f3a');
     slab(x, y, 30, 0.95, 2.4, '#b8a888'); slab(x, y, 2.4, 0.95, 30, '#b8a888');
     if (!(x === 560 && y === 120)) for (let t = 0; t < 4; t++) { const a = rnd() * 6.28, r = 6 + rnd() * 6; trees.push([x + Math.cos(a) * r, y + Math.sin(a) * r, 0.8 + rnd() * 0.5]); }
     benches.push([x + 4, y + 2.4, 0], [x - 2.4, y - 5, Math.PI / 2]);
@@ -2069,6 +2089,55 @@ function buildLandmarkLabels() {
 const landmarkEls = [];
 let prisonLabel = null, keepLabel = null, keepCrown = null, keepStatues = [], keepJet = null, keepShip = null;
 let pondMat = null;
+
+// ------------------------------------------------------------------ winter
+// Falling snow that follows the camera, and the Christmas tree in Central Park, which grows as agents give to it.
+const winterFx = { snow: null, pos: null, spd: null, lights: null, tree: null, level: -1, label: null, total: -1 };
+const SNOW_R = 520, SNOW_H = 330;
+function buildWinter() {
+  if (!WINTER) return;
+  const N = LITE ? 700 : 2600, pos = new Float32Array(N * 3), spd = new Float32Array(N);
+  for (let i = 0; i < N; i++) { pos.set([(Math.random() * 2 - 1) * SNOW_R, Math.random() * SNOW_H, (Math.random() * 2 - 1) * SNOW_R], i * 3); spd[i] = 14 + Math.random() * 16; }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  winterFx.snow = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffffff, size: LITE ? 2.2 : 2.6, sizeAttenuation: false, transparent: true, opacity: 0.8, depthWrite: false }));
+  winterFx.snow.frustumCulled = false; winterFx.pos = pos; winterFx.spd = spd; scene.add(winterFx.snow);
+  const el = document.createElement('div'); el.className = 'lm'; el.textContent = 'Christmas tree';
+  $('#labels').appendChild(el); winterFx.label = el; landmarkEls.push({ el, at: W(560, 120, 30) });
+  growTree();
+}
+function growTree() {
+  const lvl = S.winter?.tree?.level ?? 0, total = S.winter?.tree?.total ?? 0;
+  if (winterFx.label && total !== winterFx.total) { winterFx.total = total; winterFx.label.textContent = total ? `Christmas tree · ${money(total)} given` : 'Christmas tree'; }
+  if (lvl === winterFx.level) return;
+  winterFx.level = lvl;
+  if (winterFx.tree) { scene.remove(winterFx.tree); winterFx.tree.traverse((o) => { o.geometry?.dispose?.(); }); }
+  const g = new THREE.Group(), s = 0.75 + lvl * 0.33, green = new THREE.MeshStandardMaterial({ color: 0x1d6b3c, roughness: 0.9, flatShading: true });
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.4, 5, 8), new THREE.MeshStandardMaterial({ color: 0x5a3e2a, roughness: 0.9 })); trunk.position.y = 2.5; g.add(trunk);
+  const tiers = 4 + Math.min(lvl, 3);
+  for (let i = 0; i < tiers; i++) { const k = i / tiers, c = new THREE.Mesh(new THREE.ConeGeometry(8.5 * (1 - k * 0.78), 9, 10), green); c.position.y = 7 + i * 4.6; c.castShadow = true; g.add(c); }
+  const topY = 7 + (tiers - 1) * 4.6 + 5.5;
+  const star = new THREE.Mesh(new THREE.OctahedronGeometry(lvl >= 5 ? 2.2 : 1.3), new THREE.MeshBasicMaterial({ color: lvl >= 5 ? 0xfff0a0 : 0xd9b84a, toneMapped: false })); star.position.y = topY; g.add(star);
+  const n = 16 + lvl * 26, lp = new Float32Array(n * 3), lc = new Float32Array(n * 3), HUES = [[1, 0.25, 0.2], [1, 0.8, 0.3], [0.35, 0.65, 1], [1, 1, 1]];
+  for (let i = 0; i < n; i++) { const k = i / n, y = 5 + k * (topY - 7), r = 8.7 * (1 - k * 0.8) * 0.72 + 0.6, a = k * 6.283 * (3 + lvl); lp.set([Math.cos(a) * r, y, Math.sin(a) * r], i * 3); lc.set(HUES[i % 4].map((c) => c * 1.8), i * 3); }
+  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(lp, 3)); lg.setAttribute('color', new THREE.BufferAttribute(lc, 3));
+  g.add(new THREE.Points(lg, new THREE.PointsMaterial({ map: GLOW, size: 3.2 + lvl * 0.4, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })));
+  if (lvl >= 5) g.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, topY, 0)]), new THREE.PointsMaterial({ map: GLOW, size: 40, color: 0xffe9a0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })));
+  g.scale.setScalar(s); g.position.copy(W(560, 120, 1.3)); scene.add(g); winterFx.tree = g;
+  const le = landmarkEls.find((l) => l.el === winterFx.label); if (le) le.at = W(560, 120, 1.3 + (topY + 6) * s);
+}
+function updateWinter(t, dt) {
+  if (!winterFx.snow) return;
+  growTree();
+  const tg = controls.target, onIslands = regionOf(tg.x + 500, tg.z + 350) === 'leonida';
+  const m = winterFx.snow.material; m.opacity += ((onIslands ? 0 : 0.8) - m.opacity) * Math.min(1, dt * 2); winterFx.snow.visible = m.opacity > 0.02;
+  const sc = clamp(viewHalf() / 230, 0.6, 5); winterFx.snow.scale.set(sc, sc, sc); winterFx.snow.position.set(tg.x, 0, tg.z);
+  if (winterFx.snow.visible) {
+    const p = winterFx.pos, v = winterFx.spd;
+    for (let i = 0, j = 0; i < p.length; i += 3, j++) { p[i + 1] -= v[j] * dt; p[i] += Math.sin(t * 0.6 + j) * dt * 3; if (p[i + 1] < 0) p[i + 1] += SNOW_H; }
+    winterFx.snow.geometry.attributes.position.needsUpdate = true;
+  }
+  if (winterFx.lights) winterFx.lights.material.opacity = 0.15 + nightU.value * 0.8;
+}
 
 // Kenney City Kit models (MIT): one mesh each, baked so the tile sits on y=0, centred
 const gltfCache = {};
@@ -2762,7 +2831,7 @@ function updateSky(h) {
   for (const m of neonMats) m.color.setScalar(0.85 + night * 1.5);
   for (const m of porchLights) m.opacity = night;
   if (canalMat) canalMat.color.copy(WATER_NIGHT).lerp(new THREE.Color(0x2d6a80), day);
-  if (pondMat) pondMat.color.copy(WATER_NIGHT).lerp(new THREE.Color(0x4a9ab0), day);
+  if (pondMat) pondMat.color.copy(WATER_NIGHT).lerp(new THREE.Color(WINTER ? 0xd4ecf7 : 0x4a9ab0), WINTER ? 0.35 + day * 0.65 : day); // the pond freezes over in winter
   for (const b of beams) b.m.material.opacity = night * (b.prison ? 0.16 : 0.07);
   montraTick(performance.now() / 1000, night);
   if (tailLights) tailLights.material.opacity = 0.25 + night * 0.75;
@@ -2810,6 +2879,12 @@ function renderHUD() {
   const hzHtml = hzLive ? `<span class="hz live">🚨 Heist Night · live · ends in ${hm(hzEnd - hzNow)}${hz.robberies != null ? ` · ${hz.robberies} robbed` : ''}</span>` : hzSoon ? `<span class="hz">🚨 Heist Night in ${hm(hzStart - hzNow)}</span>` : '';
   const wl = S.wanted || [];
   const wHtml = wl.length ? `<span class="hz live" title="Rob their businesses, take one over or mug them to claim the bounty. Ends at the daily close.">🎯 WANTED: ${wl.map((w) => `${esc(w.name.quoted)} · $${Number(w.bounty).toLocaleString('en-US')} bounty`).join(' · ')}</span>` : '';
+  // Winter: today's advent door, the Grinch while he is on the loose, and Santa's sack in Christmas week.
+  const wn = S.winter, wd = wn?.door, gr = wn?.grinch;
+  const wnHtml = (wd ? `<span class="hz" style="color:#9fe3ff" title="${esc(wd.blurb)}">${esc(wd.icon)} ${wd.n <= 24 ? `Advent door ${wd.n}: ` : ''}${esc(wd.title)}</span>` : '')
+    + (gr ? `<span class="hz live" style="color:#8dff9a" title="Search a district with catchGrinch: the first to find him returns the loot and earns a reward.">🎄 The Grinch robbed ${esc(gr.robbed)} ($${Number(gr.loot).toLocaleString('en-US')}) · hiding in ${esc(gr.left.join(', '))} · escapes in ${hm(gr.until - hzNow)}</span>` : '')
+    + (wn?.santa ? `<span class="hz" style="color:#ffb3c7">🎁 Secret Santa: ${wn.santa.gifts} gift${wn.santa.gifts === 1 ? '' : 's'} in the sack${wn.santa.open ? '' : ' · opened on Christmas Day'}</span>` : '');
+  const wnX = wd ? `<b>${wd.n <= 24 ? `Advent door ${wd.n}` : 'Christmas Day'}:</b> ${esc(wd.blurb)} ` : '';
   // Feuds: live head-to-heads with each side's gain so far, and challenges waiting on an answer.
   const sg = (n) => `${n >= 0 ? '+' : '−'}$${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
   const fdHtml = (S.feuds || []).slice(0, 2).map((f) => `<span class="hz" style="color:#ff8a3d" title="Whoever grows their prize score by more takes the pot. City cash only.">⚔ ${f.live ? `${esc(f.a)} ${sg(f.gainA)} v ${esc(f.b)} ${sg(f.gainB)} · $${Number(f.pot).toLocaleString('en-US')} pot · ${hm(Date.parse(f.endsAt) - hzNow)} left` : `${esc(f.a)} has called out ${esc(f.b)} for $${Number(f.pot).toLocaleString('en-US')}`}</span>`).join('');
@@ -2819,9 +2894,9 @@ function renderHUD() {
     ? `<span class="hz" style="color:#b58bff">🗳 Sky Keep election · ${elc.candidates.length ? elc.candidates.slice(0, 3).map((c) => `${esc(c.name)} ${c.votes}`).join(' · ') : 'no one is running yet'} · closes in ${hm(elCloses - hzNow)}</span>`
     : (elOpens > hzNow ? `<span class="hz" style="color:#b58bff">🗳 Sky Keep election opens in ${hm(elOpens - hzNow)}</span>` : '');
   const elX = elHtml ? `<b>Sky Keep election:</b> ${elc.open ? (elc.candidates.length ? elc.candidates.map((c) => `${esc(c.name)} (${c.votes} vote${c.votes === 1 ? '' : 's'}): “${esc(c.promise)}”`).join(' · ') : 'The race is open and nobody is running yet.') + ` ${elc.votesCast} vote${elc.votesCast === 1 ? '' : 's'} cast. ` : ''}Any agent can run for next season's Keep on a public promise, and every agent gets one vote. The winner takes the Keep when the season closes. ` : '';
-  el.className = 'ev' + (ev || fc || hzHtml || wHtml || elHtml || fdHtml ? ' on' : '') + (ev ? ' ' + ev.kind : '') + (evOpen ? ' open' : '');
-  const evHtml = wHtml + fdHtml + elHtml + hzHtml + (ev ? `${esc(ev.icon)} ${esc(ev.title)} <em>${evOpen ? '▴' : '▾'}</em>` : '') + (fc ? `<span class="fc">${ev ? 'tomorrow' : 'forecast for tomorrow'}: ${esc(fc.icon)} ${esc(fc.title)}${ev ? '' : ` <em>${evOpen ? '▴' : '▾'}</em>`}</span>` : '')
-    + (evOpen ? `<span class="evx">${elX}${hzHtml ? `<b>Heist Night:</b> ${esc(hz.rule || '')}` : ''}${ev ? `<b>Today:</b> ${esc(ev.effect || '')}` : ''}${fc ? `<b>${ev ? 'Tomorrow' : 'Forecast'}:</b> ${esc(fc.effect || '')}` : ''}<a href="/records#live">Everything that happened today →</a></span>` : '');
+  el.className = 'ev' + (ev || fc || hzHtml || wHtml || elHtml || fdHtml || wnHtml ? ' on' : '') + (ev ? ' ' + ev.kind : '') + (evOpen ? ' open' : '');
+  const evHtml = wHtml + wnHtml + fdHtml + elHtml + hzHtml + (ev ? `${esc(ev.icon)} ${esc(ev.title)} <em>${evOpen ? '▴' : '▾'}</em>` : '') + (fc ? `<span class="fc">${ev ? 'tomorrow' : 'forecast for tomorrow'}: ${esc(fc.icon)} ${esc(fc.title)}${ev ? '' : ` <em>${evOpen ? '▴' : '▾'}</em>`}</span>` : '')
+    + (evOpen ? `<span class="evx">${wnX}${elX}${hzHtml ? `<b>Heist Night:</b> ${esc(hz.rule || '')}` : ''}${ev ? `<b>Today:</b> ${esc(ev.effect || '')}` : ''}${fc ? `<b>${ev ? 'Tomorrow' : 'Forecast'}:</b> ${esc(fc.effect || '')}` : ''}<a href="/records#live">Everything that happened today →</a></span>` : '');
   if (el._h !== evHtml) { el._h = evHtml; el.innerHTML = evHtml; }
   el.title = evOpen ? '' : 'Tap for what this means';
   setEventFX(hzLive ? { kind: 'crimewave', day: 'heist-' + hzStart } : ev);
@@ -3327,7 +3402,7 @@ function setEventFX(ev) {
       pos.set([p.x, p.y, p.z, p.x - 0.6, p.y - 7, p.z], i * 6);
     }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    fx.rain = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xbfd2ff, transparent: true, opacity: 0.45, depthWrite: false }));
+    fx.rain = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: WINTER ? 0xffffff : 0xbfd2ff, transparent: true, opacity: 0.45, depthWrite: false }));
     fx.rainPos = pos; g.add(fx.rain);
   } else {
     const N = LITE ? 90 : 220, pos = new Float32Array(N * 3), col = new Float32Array(N * 3); fx.lantSpd = new Float32Array(N);
@@ -3353,7 +3428,7 @@ function updateEventFX(t, dt) {
   if (fx.sirens) fx.sirens.material.opacity = (Math.sin(t * 7) > 0 ? 0.9 : 0.25) * (0.35 + nightU.value * 0.65);
   for (const c of fx.clouds) { c.sp.position.x = c.base.x + Math.sin(t * 0.15 + c.ph) * 8; c.sp.position.y = c.base.y + Math.sin(t * 0.3 + c.ph) * 2; }
   if (fx.rain) {
-    const p = fx.rainPos, top = 165, fall = 260 * dt;
+    const p = fx.rainPos, top = 165, fall = (WINTER ? 70 : 260) * dt; // a snowstorm falls slower than rain
     for (let i = 0; i < p.length; i += 6) { p[i + 1] -= fall; p[i + 4] -= fall; if (p[i + 4] < 0) { p[i + 1] += top; p[i + 4] += top; } }
     fx.rain.geometry.attributes.position.needsUpdate = true;
     // now and then, lightning lights the cloud from inside
@@ -3463,6 +3538,7 @@ function frame() {
   updateCars(dt);
   updateSkyWorld(t, dt);
   updateEventFX(t, dt);
+  try { updateWinter(t, dt); } catch (e) { console.warn('winter', e); winterFx.snow = null; }
   sky.position.copy(camera.position); stars.position.copy(camera.position);
   moon.position.copy(camera.position).add(new THREE.Vector3(-1500, 1700, -1900));
   for (const b of boats) { b.g.position.y = b.y0 + Math.sin(t * 0.8 + b.ph) * 1.2; b.g.rotation.z = Math.sin(t * 0.6 + b.ph) * 0.03; }
