@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { sha256, mulberry32, secureRandom, pick, clamp, checkSentence, refuse, nameSkeleton } from './util.js';
 import { DISTRICTS, VTYPES, VENUE_TYPES, WTYPES, TRADES, PLACES, FIRST, LAST, LEONIDA_FIRST, LEONIDA_LAST, MONTRA_FIRST, MONTRA_LAST, LINES, CITIES, cityById, cityOfDistrict, districtsOf, FERRY } from './world.js';
+import { adventIs } from './advent.js';
 import { beforeDayTurn, afterDayTurn, eventIs, receivable, payable, stakesOf, migrate } from './play.js';
 import { LIMITS, LAUNCH } from './launch.js';
 import { tierOf } from './gate.js';
@@ -86,7 +87,7 @@ export const decreeIs = (kind, district = null) => {
   return Boolean(d) && (district == null || d.district === district);
 };
 // A sky ferry ticket for a night out in the other city: free under the Keeper's free-ferry decree.
-export const ferryTicket = () => (decreeIs('freeFerry') ? 0 : FERRY.ticket);
+export const ferryTicket = () => (decreeIs('freeFerry') || adventIs('freeFerry') ? 0 : FERRY.ticket);
 
 // The day's clock. Halves of the day "land" at these hours, in this order.
 export const SLOTS = [
@@ -413,7 +414,7 @@ function resolveVenue(choice, r) {
   if (v && v.isVenue) return v;
   return undefined;
 }
-const doorPrice = (v) => (eventIs('festival', v.district) ? Math.max(1, Math.ceil(v.price / 2)) : v.price);
+const doorPrice = (v) => (eventIs('festival', v.district) || adventIs('halfDoors') ? Math.max(1, Math.ceil(v.price / 2)) : v.price);
 
 /**
  * The clamp. A plan is accepted exactly as sent or refused with the rule it broke.
@@ -587,10 +588,11 @@ export function chargeDecision(r) {
   const limit = CFG.DECISIONS_PER_HOUR + tierOf(r).decisions; // holder tiers get a few more
   const over = r.decisions.length >= limit;
   if (over && !(r.perks?.decisions > 0)) refuse(429, `at most ${limit} decisions an hour; the next one frees up at ${new Date(Math.min(...r.decisions) + 3600_000).toISOString().slice(11, 19)} UTC (decisions.resetsAt in me; extra decisions are sold on the Market; holder tiers get more)`);
-  if (r.cash < CFG.DECISION_COST) refuse(402, `a decision costs $${CFG.DECISION_COST} and you hold $${r.cash.toFixed(2)}: the rules run your day until you can pay`);
+  const fee = adventIs('freeDecisions') ? 0 : CFG.DECISION_COST; // an advent door waives the fee for a day
+  if (r.cash < fee) refuse(402, `a decision costs $${CFG.DECISION_COST} and you hold $${r.cash.toFixed(2)}: the rules run your day until you can pay`);
   return () => {
-    r.cash -= CFG.DECISION_COST;
-    state.treasury += CFG.DECISION_COST;
+    r.cash -= fee;
+    state.treasury += fee;
     r.decisions.push(Date.now());
     if (over) r.perks.decisions--; // an extra decision bought on the Market
     r.stats.decisions++;
@@ -660,6 +662,10 @@ function landHalf(half) {
       p.result[half] = 'closed by the inspectors';
       continue;
     }
+    if (eventIs('blizzard') && crossing(r, v)) { // the sky ferries don't fly in a blizzard
+      p.result[half] = 'ferries grounded by the blizzard';
+      continue;
+    }
     const ticket = crossing(r, v) ? ferryTicket() : 0;
     if (r.cash < doorPrice(v) + ticket) {
       p.result[half] = 'turned away';
@@ -677,7 +683,7 @@ function landHalf(half) {
     v.visitsToday++; v.lifetime.visits++;
     if (v.type === 'casino') {
       // Stake is the half's share: one hand of blackjack, dealt now, never before (src/casino.js). Every hand is kept.
-      const hand = dealHand(half === 'night' && eventIs('lucky'));
+      const hand = dealHand((half === 'night' && eventIs('lucky')) || adventIs('lucky'));
       state.casinoHands ||= [];
       state.casinoHands.push({ t: Date.now(), day: state.day, half, venue: vid, rid: r.id, name: r.name, agent: Boolean(r.outside), bet: amt, player: hand.player, dealer: hand.dealer, pt: hand.pt, dt: hand.dt, result: hand.result, net: hand.mult > 0 ? 0 : hand.mult < 0 ? -amt : 0 });
       if (state.casinoHands.length > 600) state.casinoHands.splice(0, state.casinoHands.length - 600);
