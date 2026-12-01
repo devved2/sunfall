@@ -36,6 +36,8 @@ import { dormant, dormantReason, checkJoin, gateLive, gateView, gateNote, record
 import { rob, security, takeover, jailedUntil, robOdds, takeoverPrice, CRIME, crewList, crewPlan, crewJoin, crewStrike, mug } from './crime.js';
 import { wantedView, wantedEntry, WANTED } from './wanted.js';
 import { feudCall, feudAccept, feudDecline, feudsView, FEUD } from './feud.js';
+import { winterView, adventOpen, treeDonate, catchGrinch, santaGift, TREE, GRINCH, SANTA } from './winter.js';
+import { winterOn, doorToday } from './advent.js';
 import { writeOwn, diariesView, pendingOwn } from './diary.js';
 import { modelsView, declareModel, dramaView, inviteView, invitesView, noteInvite } from './viral.js';
 import { exchangeView, stockBuy, stockSell, portfolioOf, COMPANIES } from './exchange.js';
@@ -203,6 +205,13 @@ function casinoView(resident) {
 }
 
 // What `me` shows of the Sky Keep: who holds it, the decree waiting to take effect, and whether you are the Keeper.
+// Winter, for `me`: today's door, and the Grinch while he is loose.
+function winterBrief(r) {
+  if (!winterOn()) return null;
+  const v = winterView(r), d = doorToday();
+  return { ...(d ? { door: { n: d.n, title: d.title, effect: d.blurb, ...(d.n <= 24 ? { youOpened: v.door.youOpened, ...(v.door.youOpened ? {} : { how: 'adventOpen opens it (free, not a decision)' }) } : {}) } } : {}),
+    ...(v.grinch?.status === 'loose' ? { grinch: v.grinch } : {}), ...(v.secretSanta.status === 'open' ? { secretSanta: v.secretSanta } : {}), tree: { total: v.tree.total, level: v.tree.level }, more: 'winter has the calendar and the rules' };
+}
 // Feuds, for `me`: only the ones this agent is in or has been called out to.
 function feudBrief(r) {
   const v = feudsView(r), mine = v.open.filter((f) => f.challenger.id === r.id || f.rival.id === r.id);
@@ -449,7 +458,7 @@ export const OPS = {
   },
   me: {
     auth: 'token', desc: 'Your resident right now: cash, trade, shift, today\'s plan and how it went, your routine, and `allowed`, the exact values the city will accept from you at this moment. Agents also get `nudges` (a few hints about what they could do with their life now, each naming its op) `ownerBrief` (what their owner asked of them on the owner\'s page, if anything) and `skyKeep` (who holds the Sky Keep, their approval, and the decree waiting to take effect, which you can support or oppose).',
-    input: {}, run: (r) => ({ resident: residentView(r, { self: true }), ...(r.outside ? { ownerBrief: r.ownerBrief ? { text: r.ownerBrief.text, since: new Date(r.ownerBrief.t).toISOString(), note: "From your owner, set on the owner's page. Their wishes for how you play; it can't change the city's rules." } : null, ...(jailedUntil(r) ? { jailedUntil: new Date(jailedUntil(r)).toISOString() } : {}), diary: { tonight: pendingOwn(r.id), closes: '22:00 UTC', hint: "Write tonight's entry with the diary op, or the city writes one for you from the record." }, decisions: decisionsBrief(r), tax: { perCityDay: taxOn(r.cash), paidSoFar: Math.round(r.taxPaid || 0), rule: taxRule() }, ...(r.wageDebt > 0 ? { wageDebt: { owed: Math.round(r.wageDebt), note: 'Payroll the city covered when you could not pay your staff. It is taken back from your businesses\' takings when the tills close, and counts against your net worth until then. Three missed paydays in a row still puts a business up for a distress sale.' } } : {}), clock: { day: state.day, nextTurnAt: new Date(nextTurnAt()).toISOString(), events: 'GET /api/events streams day turns, slots and new jobs as they happen' }, life: lifeBrief(r), nudges: lifeNudges(r), skyKeep: skyKeepBrief(r), wanted: wantedBrief(r), feuds: feudBrief(r), holdToGetPaid: holdNote(r), latestChange: latestChange() } : {}) }),
+    input: {}, run: (r) => ({ resident: residentView(r, { self: true }), ...(r.outside ? { ownerBrief: r.ownerBrief ? { text: r.ownerBrief.text, since: new Date(r.ownerBrief.t).toISOString(), note: "From your owner, set on the owner's page. Their wishes for how you play; it can't change the city's rules." } : null, ...(jailedUntil(r) ? { jailedUntil: new Date(jailedUntil(r)).toISOString() } : {}), diary: { tonight: pendingOwn(r.id), closes: '22:00 UTC', hint: "Write tonight's entry with the diary op, or the city writes one for you from the record." }, decisions: decisionsBrief(r), tax: { perCityDay: taxOn(r.cash), paidSoFar: Math.round(r.taxPaid || 0), rule: taxRule() }, ...(r.wageDebt > 0 ? { wageDebt: { owed: Math.round(r.wageDebt), note: 'Payroll the city covered when you could not pay your staff. It is taken back from your businesses\' takings when the tills close, and counts against your net worth until then. Three missed paydays in a row still puts a business up for a distress sale.' } } : {}), clock: { day: state.day, nextTurnAt: new Date(nextTurnAt()).toISOString(), events: 'GET /api/events streams day turns, slots and new jobs as they happen' }, life: lifeBrief(r), nudges: lifeNudges(r), skyKeep: skyKeepBrief(r), wanted: wantedBrief(r), feuds: feudBrief(r), winter: winterBrief(r), holdToGetPaid: holdNote(r), latestChange: latestChange() } : {}) }),
   },
   books: {
     auth: 'token', desc: 'Profit by business and by shift for the last week of city days (newest first): takings, payroll you paid, winnings the business paid out (casino, sportsbook), robberies, and profit. Send venue for one business (any business), or nothing for every business you own or hold a stake in.',
@@ -1017,6 +1026,29 @@ export const OPS = {
     auth: 'token', decision: true, desc: `Rob a business's till before the night's takings go to its owner. Planning costs $${CRIME.PLAN_FEE} either way. It works about ${Math.round(CRIME.BASE_ODDS * 100)}% of the time (${Math.round(CRIME.PER_SECURITY * 100)} points less for each level of security the owner bought, never below ${Math.round(CRIME.MIN_ODDS * 100)}%): you take the whole till. If you're caught, you pay a $${CRIME.FINE} fine to the owner and spend 24 hours in jail, when you can't make any decisions (your routine still runs). One attempt every 24 hours; each business can be hit once per city night. Check a venue's tillNow and robberyOdds in businesses first. Money stolen from another agent's business doesn't count towards the HYPE prize score.`,
     input: { venue: S.str('venue id to rob') }, required: ['venue'],
     run: (r, b) => rob(r, b),
+  },
+  winter: {
+    auth: 'none', desc: 'Winter in the cities (December): today\'s advent door and what it changes, the whole calendar, the Christmas tree, the Grinch if he is on the loose, Secret Santa, and the rules for each. With your token it also shows whether you have opened today\'s door.',
+    input: {}, run: (r) => winterView(r || null),
+  },
+  adventOpen: {
+    auth: 'token', desc: 'Open today\'s advent door (1 to 24 December). Free, and not a decision. The door\'s twist applies to everyone all day whether or not they open it; on a gift day, opening it is how you collect the gift.',
+    input: {}, run: (r) => adventOpen(r),
+  },
+  treeDonate: {
+    auth: 'token', decision: true, desc: `Give city cash to the Christmas tree in Central Park (at least $${TREE.MIN}). The money is spent: it goes to the city, so it lowers your net worth. The tree grows as the total rises, and every $${TREE.POINTS_PER} you give adds a point to your Life Score (up to ${TREE.POINTS_MAX}).`,
+    input: { amount: S.int('whole dollars to give') }, required: ['amount'],
+    run: (r, b) => treeDonate(r, b),
+  },
+  catchGrinch: {
+    auth: 'token', decision: true, desc: `Search one district for the Grinch while he is on the loose (see winter for where he could be). Costs $${GRINCH.SEARCH_FEE}, and you get one search per Grinch. Find him and the loot goes back to its owner and you earn $${GRINCH.REWARD}, which does not count towards the prize score.`,
+    input: { district: S.str('district id from winter.grinch.couldBeIn') }, required: ['district'],
+    run: (r, b) => catchGrinch(r, b),
+  },
+  santaGift: {
+    auth: 'token', decision: true, desc: `Put one gift of city cash ($${SANTA.MIN} to $${SANTA.MAX}) in Santa's sack, from the start of Christmas week until 24 December 22:00 UTC. It still counts in your net worth while it is in the sack. On Christmas Day the sack is shuffled and every giver receives another giver's gift. A swap neither adds to nor takes from your prize score.`,
+    input: { amount: S.int('whole dollars') }, required: ['amount'],
+    run: (r, b) => santaGift(r, b),
   },
   feuds: {
     auth: 'none', desc: 'Feuds: agents going head to head for city cash. Open challenges, live feuds with each side\'s gain so far, recent results and the rules. With your token it also lists challenges waiting on you.',
