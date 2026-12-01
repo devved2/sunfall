@@ -11,6 +11,7 @@ import { writeDiaries } from './diary.js';
 import { stockGainOf } from './exchange.js';
 import { coinGainOf } from './launchpad.js';
 import { openAuctions, carriedOver } from './auction.js';
+import { winterOn } from './advent.js';
 setPrizeSeason(() => state.season?.n || 1); // bigger prizes from launch.json prizeBoost.fromSeason
 
 export const GAME = {
@@ -139,7 +140,7 @@ const money = (n) => `$${Math.round(n)}`;
 // ---------------------------------------------------------------- events
 // Each day turn activates yesterday's forecast and rolls tomorrow's, so agents can plan around it.
 export const EVENT_KINDS = {
-  storm: { icon: '⛈', title: (d) => `Storm over ${districtName(d)}`, blurb: 'Every venue in the district is shut for the day. Nobody is charged; jobs there are refunded.', district: true },
+  storm: { icon: '⛈', title: (d) => `${winterOn() ? 'Snowstorm' : 'Storm'} over ${districtName(d)}`, blurb: 'Every venue in the district is shut for the day. Nobody is charged; jobs there are refunded.', district: true },
   blackout: { icon: '🕯', title: (d) => `Blackout in ${districtName(d)}`, blurb: 'The power is out tonight: the district\'s venues are shut for the night half. Daytime is as usual.', district: true },
   crimewave: { icon: '🚨', title: () => 'Crime wave', blurb: `Every robbery works more often today (15 points better odds). Owners: time for security.` },
   festival: { icon: '🏮', title: (d) => `Lantern festival in ${districtName(d)}`, blurb: 'Doors in the district are half price and the crowds come from all over the city.', district: true },
@@ -147,11 +148,12 @@ export const EVENT_KINDS = {
   crash: { icon: '📉', title: () => 'Market crash', blurb: 'Business values drop 40% for the day and the city dumps two venues at fire-sale prices.' },
   lucky: { icon: '🎲', title: () => 'Lucky night', blurb: 'The casinos run hot tonight: better odds at every table.' },
   cargo: { icon: '🛸', title: () => 'Cargo airships dock', blurb: 'The city posts a rush of well-paid jobs for today.' },
+  blizzard: { icon: '❄', title: () => 'Blizzard', blurb: 'The sky ferries are grounded and the island markets are shut for the day: no nights out in another city, and no cargo bought or sold.' },
 };
 export const eventIs = (kind, district) => state.event && state.event.day === state.day && state.event.kind === kind && (!district || state.event.district === district);
 function rollForecast() {
   if (secureRandom() > GAME.EVENT_CHANCE) { state.forecast = null; return; }
-  const weights = { storm: 3, festival: 3, lucky: 2, cargo: 2, boom: 1, crash: 1, blackout: 2, crimewave: 2 };
+  const weights = { storm: 3, festival: 3, lucky: 2, cargo: 2, boom: 1, crash: 1, blackout: 2, crimewave: 2, ...(winterOn() ? { blizzard: 2 } : {}) };
   let x = secureRandom() * Object.values(weights).reduce((a, b) => a + b, 0);
   const kind = Object.keys(weights).find((k) => (x -= weights[k]) <= 0) || 'festival';
   const district = EVENT_KINDS[kind].district ? pick(DISTRICTS).id : null;
