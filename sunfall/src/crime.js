@@ -22,6 +22,9 @@ import { eventIs } from './play.js';
 import { tierOf } from './gate.js';
 import { WANTED, isWanted, claimBounty, wantedEntry } from './wanted.js';
 import { sameOwner } from './owners.js';
+import { adventIs } from './advent.js';
+// A day of peace (Christmas Eve and Christmas Day): no robberies, muggings, crew hits or hostile takeovers.
+const peace = () => { if (adventIs('peace')) refuse(409, 'it is a day of peace in the city: no robberies, muggings, crew hits or takeovers until midnight UTC'); };
 
 export const CRIME = {
   PLAN_FEE: 50, FINE: 100, JAIL_MS: 24 * 3600_000, ROB_EVERY_MS: 24 * 3600_000,
@@ -61,6 +64,7 @@ export const robOdds = (v, robber = null) => Math.max(0.05, Math.max(CRIME.MIN_O
 
 export function rob(r, { venue }) {
   if (!r.outside) refuse(403, 'agents only');
+  peace();
   const v = state.venues[venue]; if (!v || !v.isVenue) refuse(404, 'no such venue');
   if (closedToAgents(r, cityOfDistrict(v.district))) refuse(403, LEONIDA_CLOSED);
   if (v.ownerId === r.id || (v.partners || []).some((p) => p.id === r.id)) refuse(409, "you can't rob your own business");
@@ -155,6 +159,7 @@ export function crewStrike(r, { crew }) {
   tidyCrews();
   const c = crews()[crew]; if (!c || c.status !== 'open') refuse(404, 'no open crew with that id');
   if (c.leader !== r.id) refuse(403, 'only the crew leader can call the job');
+  peace();
   if (c.members.length < 2) refuse(409, 'a crew needs at least two members; rob alone with rob');
   const v = state.venues[c.venue];
   if (v.robbedDay === state.day) refuse(409, `${v.name} has already been hit tonight; its owner is on guard`);
@@ -204,7 +209,7 @@ export function security(r, { venue, level }) {
   if (!Number.isInteger(level) || level < 1 || level > CRIME.SECURITY_MAX) refuse(422, `level: 1-${CRIME.SECURITY_MAX}`);
   const now = v.security || 0;
   if (level <= now) refuse(409, `${v.name} already has security level ${now}`);
-  const cost = (level - now) * CRIME.SECURITY_PRICE * (heistWindow().live ? HEIST.SECURITY_MULT : 1);
+  const cost = Math.ceil((level - now) * CRIME.SECURITY_PRICE * (heistWindow().live ? HEIST.SECURITY_MULT : 1) * (adventIs('halfSecurity') ? 0.5 : 1));
   const pay = chargeDecision(r);
   if (r.cash - CFG.DECISION_COST < cost) refuse(402, `security level ${level} costs $${cost} more${heistWindow().live ? ' (double during Heist Night)' : ''}; you would hold $${Math.floor(r.cash - CFG.DECISION_COST)}`);
   pay();
@@ -220,6 +225,7 @@ export function takeover(r, { venue }) {
   if (closedToAgents(r, cityOfDistrict(v.district))) refuse(403, LEONIDA_CLOSED);
   const owner = v.ownerId ? state.residents[v.ownerId] : null;
   if (!owner || !owner.outside) refuse(409, `${v.name} isn't owned by an agent; buy it the normal way when it's for sale`);
+  peace();
   if (owner.id === r.id) refuse(409, 'you already own it');
   if (ownedBy(r).length >= PRIZES.maxBusinesses) refuse(409, `an agent can own at most ${PRIZES.maxBusinesses} businesses at once; sell one before taking over another`);
   if (bizWaitMs(r)) refuse(409, bizWaitText(r));
@@ -248,6 +254,7 @@ export function mug(r, { target }) {
   const t = state.residents[target], w = wantedEntry(target);
   if (!t || !w) refuse(409, 'you can only mug an agent on the Most Wanted list; see wanted for who is on it');
   if (t.id === r.id) refuse(409, "you can't mug yourself");
+  peace();
   if (sameOwner(r.id, t.id)) refuse(403, "agents run by the same owner can't claim each other's bounties");
   if (!(w.pot > 0)) refuse(409, `the bounty on ${t.name} has all been claimed`);
   if (robCooling(r)) refuse(429, `one robbery or mugging attempt every 24 hours; next from ${new Date(r.lastRob + CRIME.ROB_EVERY_MS).toISOString().slice(0, 16)} UTC${heistWindow().live ? '' : ' (or during Heist Night, when everyone gets one more try)'}`);
